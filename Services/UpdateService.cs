@@ -119,7 +119,7 @@ public static class UpdateService
     /// Download the new exe and install it. Returns true when a swap was launched
     /// (the caller should shut down so the updater can replace the file).
     /// </summary>
-    public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info)
+    public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info, IProgress<double>? progress = null)
     {
         try
         {
@@ -133,9 +133,23 @@ public static class UpdateService
             {
                 http.Timeout = TimeSpan.FromMinutes(10);
                 http.DefaultRequestHeaders.Add("User-Agent", "HockeyRoller");
-                var bytes = await http.GetByteArrayAsync(info.DownloadUrl);
-                await File.WriteAllBytesAsync(newExe, bytes);
+                // stream the download, reporting 0..1 progress
+                using var resp = await http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead);
+                resp.EnsureSuccessStatusCode();
+                long total = resp.Content.Headers.ContentLength ?? info.Size;
+                using var input = await resp.Content.ReadAsStreamAsync();
+                using var output = new FileStream(newExe, FileMode.Create, FileAccess.Write, FileShare.None);
+                var buffer = new byte[81920];
+                long received = 0; int read;
+                while ((read = await input.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                {
+                    await output.WriteAsync(buffer, 0, read);
+                    received += read;
+                    progress?.Report(total > 0 ? Math.Min(1.0, (double)received / total) : -1);
+                }
+                await output.FlushAsync();
             }
+            progress?.Report(1.0);
 
             // optional integrity check against the release digest
             if (info.Sha256.Length > 0)

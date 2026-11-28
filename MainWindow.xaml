@@ -210,6 +210,8 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                         <Button x:Name="StartBtn" Content="Start Rolling" Click="Start_Click" Width="120" Margin="0,0,10,0"/>
                         <Button x:Name="StopBtn" Content="Stop" Click="Stop_Click" Width="80" IsEnabled="False" Margin="0,0,10,0"/>
+                        <ProgressBar x:Name="UpdateProgressBar" Width="140" Height="18" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="UpdateStatusText" FontSize="11" Foreground="Gray" VerticalAlignment="Center"/>
                         <Button Content="Test Detection" Click="TestDetection_Click" Width="120" Margin="0,0,10,0"/>
                         <Button Content="Test Click" Click="TestClick_Click" Width="100" Margin="0,0,10,0"/>
                         <CheckBox x:Name="MinimizeWhileRunningCheck" Content="Minimize tool while rolling" IsChecked="True" VerticalAlignment="Center" Margin="10,0,0,0"/>

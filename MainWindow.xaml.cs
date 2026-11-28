@@ -59,13 +59,49 @@ public partial class MainWindow : Window
                 return;
             }
             AppendLog($"Update available: {upd.Tag} (current v{upd.CurrentVersion}) - downloading {UpdateService.AssetName}...");
-            bool ok = await UpdateService.DownloadAndInstallAsync(upd);
+            _isUpdating = true;   // no rolling until the update is complete
+            Dispatcher.Invoke(() =>
+            {
+                UpdateProgressBar.Visibility = System.Windows.Visibility.Visible;
+                UpdateProgressBar.IsIndeterminate = false;
+                UpdateProgressBar.Value = 0;
+                UpdateStatusText.Text = "Updating...";
+                StartBtn.IsEnabled = false;   // not allowed to roll while updating
+            });
+
+            var progress = new Progress<double>(p =>
+            {
+                if (p < 0)   // unknown total size - indeterminate
+                {
+                    UpdateProgressBar.IsIndeterminate = true;
+                    UpdateStatusText.Text = "Updating...";
+                }
+                else
+                {
+                    UpdateProgressBar.IsIndeterminate = false;
+                    UpdateProgressBar.Value = p * 100;
+                    UpdateStatusText.Text = $"Updating... {p * 100:F0}%";
+                }
+            });
+
+            bool ok = await UpdateService.DownloadAndInstallAsync(upd, progress);
             if (ok)
             {
+                Dispatcher.Invoke(() => { UpdateProgressBar.Value = 100; UpdateStatusText.Text = "Update installed - restarting..."; });
                 AppendLog("Update installed - restarting...");
                 Dispatcher.Invoke(() => System.Windows.Application.Current.Shutdown());
             }
-            else AppendLog("Update download/checksum failed - staying on current version.");
+            else
+            {
+                AppendLog("Update download/checksum failed - staying on current version.");
+                _isUpdating = false;
+                Dispatcher.Invoke(() =>
+                {
+                    UpdateProgressBar.Visibility = System.Windows.Visibility.Collapsed;
+                    UpdateStatusText.Text = "Update failed";
+                    StartBtn.IsEnabled = true;
+                });
+            }
         }
         catch (Exception ex) { AppendLog("Update check failed: " + ex.Message); }
     }    // ---------------- ESC = stop rolling and close ----------------
@@ -629,6 +665,7 @@ public partial class MainWindow : Window
     private uint _lastRegionHash;
     private uint _lastWinHash;
     private int _refreshesWithoutHit = 0;
+    private bool _isUpdating = false;   // no rolling while an update is installing
     private TeamRoster? _roster;
     private readonly HashSet<string> _claimedPlayers = new();   // normalised names already claimed
     private string _currentTeam = "";
@@ -1150,6 +1187,7 @@ public partial class MainWindow : Window
             var (ovr, ovrBox) = await ReadOvrWithBoxAsync(card);
             int ovr2 = ovr;
             if (ovr2 == 0) ovr2 = await ReadOvrAsync(card);
+            if (ovr2 == 0) ovr2 = await ReadOvrFromCellAsync(region, cell);   // top-34% crop + alternates
 
             // The ONLY tier signal is the OVR number.
             bool vsSymbol = await HasVsSymbolAsync(card);      // Rivalry needs it at 112
@@ -1289,6 +1327,46 @@ public partial class MainWindow : Window
             }
             catch { }
         }
+
+        // The card's bright frame/border can stop the OCR from seeing the number at all
+        // (it then only reads the player name). Cropping the number area away from the
+        // border usually fixes that.
+        foreach (var (fx, fy, fw, fh) in new[] { (0f, 0f, 0.45f, 0.30f), (0f, 0f, 0.50f, 0.36f), (0f, 0f, 0.38f, 0.26f) })
+        {
+            try
+            {
+                var cr = new Rectangle((int)(cell.Width * fx), (int)(cell.Height * fy),
+                                       (int)(cell.Width * fw), (int)(cell.Height * fh));
+                cr = Rectangle.Intersect(cr, new Rectangle(0, 0, cell.Width, cell.Height));
+                if (cr.Width < 20 || cr.Height < 15) continue;
+                using var crop = WindowCapture.Crop(cell, cr);
+
+                foreach (var (scale, enhance, grey) in new[]
+                         { (2f, false, false), (3f, false, false), (4f, false, false), (5f, false, false), (2f, true, false), (3f, false, true), (4f, false, true) })
+                {
+                    using var scaled = ScaleBitmap(crop, scale);
+                    using var img = grey ? GreyBitmap(scaled) : null;
+                    var source = grey ? img! : scaled;
+                    var words = await OcrService.RecognizeWordsAsync(source, enhance);
+                    Rectangle best = Rectangle.Empty;
+                    int value = 0;
+                    foreach (var wr in words)
+                    {
+                        var r = new Rectangle((int)(wr.Rect.X / scale), (int)(wr.Rect.Y / scale),
+                                              Math.Max(1, (int)(wr.Rect.Width / scale)),
+                                              Math.Max(1, (int)(wr.Rect.Height / scale)));
+                        if (r.X > cr.Width * 0.70) continue;
+                        if (r.Y > cr.Height * 0.60) continue;
+                        if (r.Height < 6) continue;
+                        if (!TryGetNumber(wr.Text, out int v) || v <= 0 || v >= 200) continue;
+                        if (best == Rectangle.Empty || r.Height > best.Height) { best = r; value = v; }
+                    }
+                    if (best != Rectangle.Empty) return (value, best);
+                }
+            }
+            catch { }
+        }
+
         // last resort: the dedicated OVR reader
         int fallback = await ReadOvrAsync(cell);
         if (fallback > 0) return (fallback, Rectangle.Empty);
