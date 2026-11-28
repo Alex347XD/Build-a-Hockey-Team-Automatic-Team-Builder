@@ -23,6 +23,7 @@ cards you actually want.
 | **Team roster sheet** | Per-team roster + rarity from a Google Sheet, **embedded in the exe**. `2026 Olympics Team [Country] 2026` ("Team USA 2026" → United States). |
 | **Refresh cap** | After N refreshes without an eligible hit it rerolls for a new team. On the cap-triggered cycle nothing is claimed unless a card is eligible. |
 | **Auto-stop** | Stops on the **TEAM COMPLETE** screen, when **rerolls or refreshes run out**, or when you press **ESC**. ESC stops rolling only; the tool stays open. |
+| **Automatic updater** | Checks GitHub releases on launch; downloads a newer `HockeyRoller.exe`, verifies SHA-256, swaps it in, restarts; **progress bar; no rolling while updating.** |
 | **Input** | Legacy `mouse_event` (`SendInput` is silently blocked on some systems); glides the pointer onto the target first, then presses. |
 | **Dismiss** | No separate dismiss point in game; dismissing = reroll/refresh. |
 
@@ -72,9 +73,9 @@ Output: `bin\Release\net9.0-windows10.0.19041.0\win-x64\publish\HockeyRoller.exe
 2. Run `HockeyRoller.exe` and pick the **Roblox** window.
 3. **Tab 1 – Setup**
    * **Capture Preview** — a screenshot of the game appears.
-   * Pick **Roll Button**, **Refresh Button**, **Odds Button** and **Odds Close point**.
+   * Pick **Roll/Reroll Button** (same button), **Refresh Button**, **Odds Button** and **Odds Close point**.
    * Pick the **Card Region** — drag over the block where the 2×2 cards appear.
-   * Pick the **Odds Region** over the rarity list in the **THIS TEAM** column.
+   * Pick the **Odds Region** over the rarity list, and **Odds scroll pos** (the THIS TEAM tab / scroll position).
    * Set **Cards in region = 4**, **Layout = 2 x 2 grid**.
    * **No reference pixel, no rarity colours, no reference images.**
 4. **Tab 2 – Rarities** – choose **Min** and **Max** rarity (tiers are pre-configured), plus Min OVR / OVR-only / accept-any-by-OVR.
