@@ -4,6 +4,8 @@ A Windows desktop tool for **Build a Hockey Team!** (Roblox). It watches the gam
 rolls/refreshes for you, works out the **rarity** of every card that appears, and clicks the
 cards you actually want.
 
+https://github.com/user-attachments/assets/462a10ff-9dde-4f6b-8276-33616d1bdec2
+
 ---
 
 ## Features
