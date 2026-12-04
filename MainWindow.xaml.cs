@@ -69,21 +69,30 @@ public partial class MainWindow : Window
                 StartBtn.IsEnabled = false;   // not allowed to roll while updating
             });
 
+            // Progress<T> is constructed on a background task; always marshal the
+            // progress callback back to the WPF Dispatcher before touching the UI.
             var progress = new Progress<double>(p =>
             {
-                if (p < 0)   // unknown total size - indeterminate
+                double pct = p < 0 ? -1 : Math.Clamp(p * 100.0, 0.0, 100.0);   // -1 = unknown total
+                Dispatcher.BeginInvoke(() =>
                 {
-                    UpdateProgressBar.IsIndeterminate = true;
-                    UpdateStatusText.Text = "Updating...";
-                }
-                else
-                {
-                    UpdateProgressBar.IsIndeterminate = false;
-                    UpdateProgressBar.Value = p * 100;
-                    UpdateStatusText.Text = $"Updating... {p * 100:F0}%";
-                }
+                    try
+                    {
+                        if (pct < 0)   // unknown total size - indeterminate
+                        {
+                            UpdateProgressBar.IsIndeterminate = true;
+                            UpdateStatusText.Text = "Updating...";
+                        }
+                        else
+                        {
+                            UpdateProgressBar.IsIndeterminate = false;
+                            UpdateProgressBar.Value = Math.Clamp(pct, UpdateProgressBar.Minimum, UpdateProgressBar.Maximum);
+                            UpdateStatusText.Text = $"Updating... {pct:F0}%";
+                        }
+                    }
+                    catch { }
+                });
             });
-
             bool ok = await UpdateService.DownloadAndInstallAsync(upd, progress);
             if (ok)
             {
@@ -103,7 +112,12 @@ public partial class MainWindow : Window
                 });
             }
         }
-        catch (Exception ex) { AppendLog("Update check failed: " + ex.Message); }
+        catch (Exception ex)
+        {
+            AppendLog("Update check failed: " + ex.Message);
+            _isUpdating = false;   // re-enable rolling; restore UI
+            try { Dispatcher.BeginInvoke(() => { try { UpdateProgressBar.Visibility = System.Windows.Visibility.Collapsed; UpdateStatusText.Text = "Update failed"; StartBtn.IsEnabled = true; } catch { } }); } catch { }
+        }
     }    // ---------------- ESC = stop rolling and close ----------------
     private static Win32.LowLevelKeyboardProc? _hookProc;
     private IntPtr _hookHandle = IntPtr.Zero;
@@ -1727,6 +1741,7 @@ public partial class MainWindow : Window
 
     private async void Start_Click(object sender, RoutedEventArgs e)
     {
+        if (_isUpdating) { MessageBox.Show("Update in progress - please wait."); return; }   // no rolling while updating
         var w = SelectedWindow();
         if (w == null) { MessageBox.Show("Select window."); return; }
         if (_config.Rarities.Count == 0) { MessageBox.Show("No rarity tiers loaded."); return; }
