@@ -1010,9 +1010,31 @@ public partial class MainWindow : Window
     private List<string> ResolveTiersFromText(string text)
     {
         var found = new List<string>();
+        if (IsShinyNoteLine(text)) return found;   // "Prismatic and up can't be shiny." etc. is NOT tier availability
         foreach (var r in _config.Rarities)
             if (RarityCatalog.TierInText(r, text) && !found.Contains(r.Name)) found.Add(r.Name);
         return found;
+    }
+
+    /// <summary>
+    /// A line about shiny odds, not which rarity can roll. E.g. "Prismatic and up can't be
+    /// shiny." / "Prismatic and above cannot be shiny" / shiny-odds headers. Must NOT count
+    /// a tier as available. (Shiny adds +2 OVR; Prismatic-and-above can't be shiny.)
+    /// </summary>
+    private static bool IsShinyNoteLine(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        string s = text.ToLowerInvariant()
+            .Replace("cannot", "can't").Replace("can not", "can't").Replace("cant", "can't");
+        // shiny-exclusion notes
+        if (s.Contains("can't be shiny")) return true;
+        if (s.Contains("can't shiny")) return true;
+        if (s.Contains("not shiny")) return true;
+        if (s.Contains("never shiny")) return true;
+        // shiny odds section header / shiny-only list, not rarity-refresh odds
+        if (s.Contains("shiny odds")) return true;
+        if (s.Contains("shiny odds only")) return true;
+        return false;
     }
 
     private List<string> _lastRerollColumnTiers = new();
