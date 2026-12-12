@@ -35,6 +35,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _config = AppConfig.Load();
         if (_config.Rarities.Count == 0) _config.Rarities = RarityCatalog.Defaults();
+        MigrateConfigLayout();
         LoadConfigToUI();
         RefreshWindows_Click(null, null);
         RefreshRarityCombos();
@@ -244,6 +245,22 @@ public partial class MainWindow : Window
     private WindowInfo? SelectedWindow() => WindowCombo.SelectedItem as WindowInfo;
 
     // ---------------- Config ----------------
+    /// <summary>
+    /// One-time migration for the game's big UI update: the four revealed cards are now a
+    /// single vertical stack instead of a 2 x 2 grid. A saved 2 x 2 layout would slice the
+    /// stack into quadrants (wrong cards, unreachable OVR boxes), so convert it once.
+    /// </summary>
+    private void MigrateConfigLayout()
+    {
+        if (_config.LayoutVersion >= 2) return;
+        if (string.IsNullOrWhiteSpace(_config.CardLayout) || _config.CardLayout == "2 x 2 grid")
+            _config.CardLayout = "Stacked (vertical)";
+        if (_config.CardCount <= 0) _config.CardCount = 4;
+        _config.LayoutVersion = 2;
+        try { _config.Save(); } catch { }
+        AppendLog("Layout updated for the new game UI: 4 cards stacked vertically.");
+    }
+
     private void LoadConfigToUI()
     {
         RollPtText.Text = _config.RollX == 0 && _config.RollY == 0 ? "" : $"{_config.RollX},{_config.RollY}";
@@ -260,7 +277,7 @@ public partial class MainWindow : Window
         for (int i = 0; i < CardLayoutCombo.Items.Count; i++)
             if (CardLayoutCombo.Items[i] is ComboBoxItem ci && ci.Content?.ToString() == _config.CardLayout)
             { CardLayoutCombo.SelectedIndex = i; break; }
-        if (CardLayoutCombo.SelectedIndex < 0) CardLayoutCombo.SelectedIndex = 2;   // 2 x 2 grid
+        if (CardLayoutCombo.SelectedIndex < 0) CardLayoutCombo.SelectedIndex = 1;   // Stacked (vertical)
         DelayText.Text = _config.DelayMs.ToString();
         SettleText.Text = _config.SettleMaxMs.ToString();
         if (_config.SettleMaxMs <= 0) _config.SettleMaxMs = 5000;
@@ -290,10 +307,11 @@ public partial class MainWindow : Window
         _updatingLayout = true;
         try
         {
-            _config.CardCount = CardCountCombo.SelectedIndex >= 0 ? CardCountCombo.SelectedIndex + 1 : 1;
-            _config.CardLayout = ComboContent(CardLayoutCombo, "2 x 2 grid");
-            // a 2x2 grid only makes sense with 4 cards
-            if (_config.CardLayout == "2 x 2 grid" && _config.CardCount != 4)
+            _config.CardCount = CardCountCombo.SelectedIndex >= 0 ? CardCountCombo.SelectedIndex + 1 : 4;
+            _config.CardLayout = ComboContent(CardLayoutCombo, "Stacked (vertical)");
+            // the game always reveals 4 cards: a 2x2 grid / vertical stack only makes
+            // sense with all four, otherwise the slice lands between cards
+            if ((_config.CardLayout == "2 x 2 grid" || _config.CardLayout == "Stacked (vertical)") && _config.CardCount != 4)
             {
                 _config.CardCount = 4;
                 CardCountCombo.SelectedIndex = 3;
@@ -322,9 +340,15 @@ public partial class MainWindow : Window
         }
         else if (layout == "Stacked (vertical)")
         {
+            // the game reveals 4 cards in one column (top to bottom); trim a hair off each
+            // cell so the neighbouring card's border/caption can't leak into the OCR crop
             int h = region.Height / count;
+            int insetX = (int)(region.Width * 0.015);
+            int insetY = (int)(h * 0.015);
             for (int i = 0; i < count; i++)
-                list.Add(new Rectangle(region.X, region.Y + i * h, region.Width, h));
+                list.Add(new Rectangle(region.X + insetX, region.Y + i * h + insetY,
+                                       Math.Max(1, region.Width - insetX * 2),
+                                       Math.Max(1, h - insetY * 2)));
         }
         else
         {
@@ -350,8 +374,8 @@ public partial class MainWindow : Window
         _config.Strategy = StrategyCombo.SelectedIndex >= 0 ? StrategyCombo.SelectedIndex : 0;
         _config.CaptureMethod = CaptureMethodCombo.SelectedIndex >= 0 ? CaptureMethodCombo.SelectedIndex : 0;
         _config.GroupRivalry = GroupRivalryCheck.IsChecked == true;
-        _config.CardCount = CardCountCombo.SelectedIndex >= 0 ? CardCountCombo.SelectedIndex + 1 : 1;
-        _config.CardLayout = ComboContent(CardLayoutCombo, "2 x 2 grid");
+        _config.CardCount = CardCountCombo.SelectedIndex >= 0 ? CardCountCombo.SelectedIndex + 1 : 4;
+        _config.CardLayout = ComboContent(CardLayoutCombo, "Stacked (vertical)");
         InputSim.UseLegacyMouseEvent = LegacyMouseEventCheck.IsChecked == true;
         _ = Task.Run(async () => { _roster = await TeamRoster.LoadAsync(); AppendLog($"Team roster: {_roster.Count} player(s) loaded."); });
         try { _config.Save(); AppendLog("Config saved."); }
@@ -485,7 +509,7 @@ public partial class MainWindow : Window
     private enum PickMode { None, Roll, CardRegion, Dismiss, Reroll, Refresh, OddsBtn, OddsRegion, Blocked, OddsClose, OddsTeamTab }
 
     private void PickRoll_Click(object s, RoutedEventArgs e) { _pickMode = PickMode.Roll; PickStatusText.Text = "Pick mode: Roll Button - click on the roll button."; }
-    private void PickCardRegion_Click(object s, RoutedEventArgs e) { _pickMode = PickMode.CardRegion; _dragging = false; PickStatusText.Text = "Pick mode: Card Region - drag a rectangle over the card."; }
+    private void PickCardRegion_Click(object s, RoutedEventArgs e) { _pickMode = PickMode.CardRegion; _dragging = false; PickStatusText.Text = "Pick mode: Card Region - drag over all 4 cards (they are stacked top to bottom)."; }
 
     private void PickRefresh_Click(object s, RoutedEventArgs e) { _pickMode = PickMode.Refresh; PickStatusText.Text = "Pick mode: Refresh Button - click."; }
     private void PickOddsBtn_Click(object s, RoutedEventArgs e) { _pickMode = PickMode.OddsBtn; PickStatusText.Text = "Pick mode: Odds Button - click."; }
@@ -805,86 +829,329 @@ public partial class MainWindow : Window
     }
     private async Task<(List<string> tiers, string text)> ReadRefreshOddsAsync(IntPtr hwnd, CancellationToken token)
     {
+        var empty = (new List<string>(), "");
+
+        // ---- odds button ----------------------------------------------------
+        // The game update moved the odds button, so a saved point can be stale.
+        // Prefer the picked point but fall back to finding the button by its label.
         var (oddsBtnX, oddsBtnY) = ResolveOddsButton(hwnd);
-        if (oddsBtnX == 0) return (new List<string>(), "");
-
-        ClickAt(hwnd, oddsBtnX, oddsBtnY);
-        await Task.Delay(400, token);
-        await WaitForStableAsync(hwnd, token, maxMs: 2500);
-
-        // the odds modal sits in the middle of the screen - OCR just that panel
-        var bmp = WindowCapture.Capture(hwnd, _config.CaptureMethod);
-        if (bmp == null) return (new List<string>(), "");
-        var panel = new Rectangle((int)(bmp.Width * 0.24), (int)(bmp.Height * 0.24),
-                                  (int)(bmp.Width * 0.52), (int)(bmp.Height * 0.60));
-        using var panelShot = WindowCapture.Crop(bmp, panel);
-        SaveDebug(panelShot, "odds_panel.png");
-
-        // The panel has two columns:
-        //   LEFT  = REROLL odds (a brand new team)
-        //   RIGHT = REFRESH odds for the CURRENT team  <-- this is what decides refresh vs reroll
-        int splitX = panel.Width / 2;
-
-        var names = new List<string>();
-        var leftNames = new List<string>();
-        var text = new System.Text.StringBuilder();
-        var leftText = new System.Text.StringBuilder();
-
-        // read the refresh column (right of the split) - the margins keep the panel
-        // border out of the line detection
-        int inset = 14;
-        var rightRegion = new Rectangle(splitX + 6, 0, Math.Max(20, panel.Width - splitX - 6 - inset), panel.Height);
-        using var rightShot = WindowCapture.Crop(panelShot, rightRegion);
-        var rightLines = await OddsReader.ReadRegionAsync(rightShot, 0, rightShot.Width, ResolveTiersFromText);
-        foreach (var l in rightLines)
+        bool autoLocated = false;
+        if (oddsBtnX == 0)
         {
-            text.Append(l.Text).Append(" | ");
-            foreach (var t in l.Tiers) if (!names.Contains(t)) names.Add(t);
+            var loc = await TryLocateOddsButtonAsync(hwnd, token);
+            if (!loc.found)
+            {
+                AppendLog("Odds button not set/found - cannot read odds, rerolling. Re-pick the Odds Button.");
+                return empty;
+            }
+            oddsBtnX = loc.x; oddsBtnY = loc.y;
+            RememberOddsButton(oddsBtnX, oddsBtnY, "auto-located");
+            autoLocated = true;
         }
 
-        // read the reroll column (left of the split)
-        var leftRegion = new Rectangle(inset, 0, Math.Max(20, splitX - inset - 6), panel.Height);
-        using var leftShot = WindowCapture.Crop(panelShot, leftRegion);
-        var leftLines = await OddsReader.ReadRegionAsync(leftShot, 0, leftShot.Width, ResolveTiersFromText);
-        foreach (var l in leftLines)
+        // ---- open the panel -------------------------------------------------
+        var opened = await OpenOddsPanelAsync(hwnd, oddsBtnX, oddsBtnY, token);
+        Bitmap? panelShot = opened.shot;
+        Rectangle panel = opened.panel;
+        if (panelShot == null && !autoLocated)
         {
-            leftText.Append(l.Text).Append(" | ");
-            foreach (var t in l.Tiers) if (!leftNames.Contains(t)) leftNames.Add(t);
+            // the saved point did nothing (button moved) - find it and retry once
+            var loc = await TryLocateOddsButtonAsync(hwnd, token);
+            if (loc.found && (Math.Abs(loc.x - oddsBtnX) > 6 || Math.Abs(loc.y - oddsBtnY) > 6))
+            {
+                var retry = await OpenOddsPanelAsync(hwnd, loc.x, loc.y, token);
+                if (retry.shot != null)
+                {
+                    panelShot = retry.shot; panel = retry.panel;
+                    RememberOddsButton(loc.x, loc.y, "moved");
+                }
+            }
+        }
+        if (panelShot == null)
+        {
+            AppendLog($"Odds panel did not open from {oddsBtnX},{oddsBtnY} - the game moved the button. Use 'Pick Odds Btn' to set its new point.");
+            if (_config.OddsCloseX >= 0) ClickAt(hwnd, _config.OddsCloseX, _config.OddsCloseY);
+            return empty;
         }
 
-        AppendLog("Odds (refresh column): " + text.ToString().Trim());
-        AppendLog("Odds (reroll column):  " + leftText.ToString().Trim());
-        bmp.Dispose();
-        _lastRerollColumnTiers = leftNames;
-
-        // the odds list is scrollable - tiers further down (prismatic, limit breaker,
-        // generational, rivalry...) are hidden below the fold, so scroll and read again
-        var seen = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
-        // scroll over the odds list - use the THIS TEAM tab as the scroll position
-        int scrollX = _config.OddsTeamTabX >= 0 ? _config.OddsTeamTabX : panel.X + (int)(panel.Width * 0.78);
-        int scrollY = _config.OddsTeamTabY >= 0 ? _config.OddsTeamTabY : panel.Y + (int)(panel.Height * 0.55);
-        for (int i = 0; i < 6; i++)
+        using (panelShot)
         {
-            InputSim.ScrollWheel(scrollX, scrollY, -3);
-            await Task.Delay(300, token);
-            await WaitForStableAsync(hwnd, token, maxMs: 1200);
+            SaveDebug(panelShot, "odds_panel.png");
 
-            var b2 = WindowCapture.Capture(hwnd, _config.CaptureMethod);
-            if (b2 == null) break;
-            using var shot2 = WindowCapture.Crop(b2, panel);
-            b2.Dispose();
-            using var right2 = WindowCapture.Crop(shot2, rightRegion);
-            var more = await OddsReader.ReadRegionAsync(right2, 0, right2.Width, ResolveTiersFromText);
-            bool added = false;
-            foreach (var l in more)
-                foreach (var t in l.Tiers)
-                    if (seen.Add(t)) { names.Add(t); added = true; }
-            if (!added) break;
+            // A picked Odds Region is authoritative: the hint asks for the THIS TEAM /
+            // refresh list, and the panel moved in the update. Without a picked region,
+            // fall back to the old centred modal split (LEFT reroll, RIGHT refresh), but
+            // read the headers first in case the columns changed sides.
+            bool picked = _config.OddsW > 0 && _config.OddsH > 0;
+            Rectangle refreshRegion, rerollRegion;
+            if (picked)
+            {
+                refreshRegion = new Rectangle(0, 0, panelShot.Width, panelShot.Height);
+                rerollRegion = Rectangle.Empty;
+            }
+            else
+            {
+                int inset = 14;
+                int mid = panelShot.Width / 2;
+                bool refreshOnRight = await RefreshOddsOnRightAsync(panelShot);
+                var left = new Rectangle(inset, 0, Math.Max(20, mid - inset - 6), panelShot.Height);
+                var right = new Rectangle(mid + 6, 0, Math.Max(20, panelShot.Width - mid - 6 - inset), panelShot.Height);
+                refreshRegion = refreshOnRight ? right : left;
+                rerollRegion = refreshOnRight ? left : right;
+            }
+
+            var names = new List<string>();
+            var rerollNames = new List<string>();
+            var text = new System.Text.StringBuilder();
+
+            async Task ReadColumn(Bitmap shot, Rectangle region, List<string> into, System.Text.StringBuilder log)
+            {
+                using var col = WindowCapture.Crop(shot, region);
+                var lines = await OddsReader.ReadRegionAsync(col, 0, col.Width, ResolveTiersFromText);
+                foreach (var l in lines)
+                {
+                    log.Append(l.Text).Append(" | ");
+                    foreach (var t in l.Tiers) if (!into.Contains(t)) into.Add(t);
+                }
+            }
+
+            await ReadColumn(panelShot, refreshRegion, names, text);
+            if (rerollRegion != Rectangle.Empty)
+                await ReadColumn(panelShot, rerollRegion, rerollNames, new System.Text.StringBuilder());
+
+            AppendLog("Odds (refresh column): " + text.ToString().Trim());
+            if (rerollRegion != Rectangle.Empty)
+                AppendLog("Odds (reroll column):  " + string.Join(", ", rerollNames));
+            _lastRerollColumnTiers = rerollNames;
+
+            // the odds list is scrollable - tiers further down (prismatic, limit breaker,
+            // generational, rivalry...) are hidden below the fold, so scroll and read again
+            var seen = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            int scrollX = _config.OddsTeamTabX >= 0 ? _config.OddsTeamTabX : panel.X + panel.Width / 2;
+            int scrollY = _config.OddsTeamTabY >= 0 ? _config.OddsTeamTabY : panel.Y + panel.Height / 2;
+            for (int i = 0; i < 8; i++)
+            {
+                InputSim.ScrollWheel(scrollX, scrollY, -3);
+                await Task.Delay(300, token);
+                await WaitForStableAsync(hwnd, token, maxMs: 1200);
+
+                var b2 = WindowCapture.Capture(hwnd, _config.CaptureMethod);
+                if (b2 == null) break;
+                using var shot2 = WindowCapture.Crop(b2, panel);
+                b2.Dispose();
+                using var col2 = WindowCapture.Crop(shot2, refreshRegion);
+                var more = await OddsReader.ReadRegionAsync(col2, 0, col2.Width, ResolveTiersFromText);
+                bool added = false;
+                foreach (var l in more)
+                    foreach (var t in l.Tiers)
+                        if (seen.Add(t)) { names.Add(t); added = true; }
+                if (!added) break;
+            }
+            if (seen.Count > 0)
+                AppendLog("Odds tiers after scrolling: " + string.Join(", ", seen));
+
+            return (names, text.ToString().Trim());
         }
-        if (seen.Count > 0)
-            AppendLog("Odds tiers after scrolling: " + string.Join(", ", seen));
+    }
 
-        return (names, text.ToString().Trim());
+    /// <summary>Panel rectangle from the picked Odds Region, else the old centred modal estimate.</summary>
+    private Rectangle OddsPanelRect(Bitmap bmp)
+    {
+        if (_config.OddsW > 0 && _config.OddsH > 0)
+            return Clamp(new Rectangle(_config.OddsX, _config.OddsY, _config.OddsW, _config.OddsH), bmp);
+        return Clamp(new Rectangle((int)(bmp.Width * 0.24), (int)(bmp.Height * 0.24),
+                                   (int)(bmp.Width * 0.52), (int)(bmp.Height * 0.60)), bmp);
+    }
+
+    /// <summary>
+    /// Clicks the odds button, waits for the panel and returns a crop of it, or null when
+    /// nothing opened. A stale button point (the game moved it) is caught here instead of
+    /// OCR-ing the game screen and inventing tiers.
+    /// </summary>
+    private async Task<(Bitmap? shot, Rectangle panel)> OpenOddsPanelAsync(
+        IntPtr hwnd, int bx, int by, CancellationToken token)
+    {
+        // snapshot the area before the click so "nothing happened" is detectable
+        Bitmap? preCut = null;
+        Rectangle prePanel = Rectangle.Empty;
+        try
+        {
+            using (var pre = WindowCapture.Capture(hwnd, _config.CaptureMethod))
+            {
+                if (pre != null)
+                {
+                    var p = OddsPanelRect(pre);
+                    if (p.Width > 20 && p.Height > 20) { preCut = WindowCapture.Crop(pre, p); prePanel = p; }
+                }
+            }
+
+            ClickAt(hwnd, bx, by);
+            await Task.Delay(450, token);
+            await WaitForStableAsync(hwnd, token, maxMs: 2500);
+
+            var bmp = WindowCapture.Capture(hwnd, _config.CaptureMethod);
+            if (bmp == null) return (null, Rectangle.Empty);
+            var panel = OddsPanelRect(bmp);
+            if (panel.Width < 20 || panel.Height < 20) { bmp.Dispose(); return (null, Rectangle.Empty); }
+            var shot = WindowCapture.Crop(bmp, panel);
+            bmp.Dispose();
+
+            // A modal opening replaces most of this area; game animation changes far less.
+            double changed = 1.0;
+            if (preCut != null && prePanel == panel && preCut.Width == shot.Width && preCut.Height == shot.Height)
+                changed = ChangedFraction(preCut, shot);
+
+            bool opened = changed >= 0.30;
+            if (!opened && changed >= 0.12) opened = await LooksLikeOddsPanelAsync(shot);
+            if (!opened)
+            {
+                shot.Dispose();
+                return (null, Rectangle.Empty);
+            }
+            return (shot, panel);
+        }
+        finally { preCut?.Dispose(); }
+    }
+
+    /// <summary>Fraction of 64x64 samples whose brightness changed by more than a small step.</summary>
+    private static double ChangedFraction(Bitmap a, Bitmap b)
+    {
+        try
+        {
+            const int n = 64;
+            int diff = 0;
+            for (int y = 0; y < n; y++)
+            {
+                int ay = Math.Min(a.Height - 1, y * a.Height / n);
+                int by = Math.Min(b.Height - 1, y * b.Height / n);
+                for (int x = 0; x < n; x++)
+                {
+                    int ax = Math.Min(a.Width - 1, x * a.Width / n);
+                    int bx = Math.Min(b.Width - 1, x * b.Width / n);
+                    var ca = a.GetPixel(ax, ay); var cb = b.GetPixel(bx, by);
+                    int ga = (ca.R * 30 + ca.G * 59 + ca.B * 11) / 100;
+                    int gb = (cb.R * 30 + cb.G * 59 + cb.B * 11) / 100;
+                    if (Math.Abs(ga - gb) > 16) diff++;
+                }
+            }
+            return diff / (double)(n * n);
+        }
+        catch { return 1.0; }
+    }
+
+    /// <summary>
+    /// Is this crop really the odds panel? Guards against a stale odds-button point: an
+    /// unchanged click would otherwise make us read the cards and decide REFRESH from them.
+    /// </summary>
+    private async Task<bool> LooksLikeOddsPanelAsync(Bitmap panel)
+    {
+        try
+        {
+            string t = await OcrService.RecognizeAsync(panel);
+            if (string.IsNullOrWhiteSpace(t))
+            {
+                var words = await OcrService.RecognizeWordsAsync(panel, false);
+                t = string.Join(" ", words.Select(w => w.Text));
+            }
+            if (string.IsNullOrWhiteSpace(t) || t.Length < 3) return false;
+
+            var flat = new string(t.ToUpperInvariant().Where(char.IsLetter).ToArray());
+            foreach (var w in new[] { "REROLL", "REFRESH", "RARITY", "CHANCE", "THISTEAM" })
+                if (flat.Contains(w)) return true;
+            if (flat.Contains("SHINY")) return true;             // shiny-odds note only exists here
+
+            // tier rows: two or more distinct tier names (a card grid never shows a list)
+            int tiers = 0;
+            foreach (var r in _config.Rarities)
+                if (RarityCatalog.TierInText(r, t)) tiers++;
+            if (tiers >= 2) return true;
+            if (tiers >= 1 && t.Contains('%')) return true;
+
+            return false;
+        }
+        catch { return true; }   // OCR failure must not block reading
+    }
+
+    /// <summary>
+    /// Old layout: LEFT column = reroll, RIGHT = THIS TEAM/refresh. If the panel was
+    /// rearranged, the header text decides which side is the refresh list.
+    /// </summary>
+    private static async Task<bool> RefreshOddsOnRightAsync(Bitmap panel)
+    {
+        try
+        {
+            int h = Math.Max(16, (int)(panel.Height * 0.22));
+            int mid = panel.Width / 2;
+            using var left = WindowCapture.Crop(panel, new Rectangle(0, 0, Math.Max(10, mid), h));
+            using var right = WindowCapture.Crop(panel, new Rectangle(mid, 0, Math.Max(10, panel.Width - mid), h));
+            string lt = Flatten(await OcrService.RecognizeAsync(left));
+            string rt = Flatten(await OcrService.RecognizeAsync(right));
+
+            bool lRefresh = lt.Contains("THISTEAM") || lt.Contains("REFRESH") || lt.Contains("CURRENT");
+            bool rRefresh = rt.Contains("THISTEAM") || rt.Contains("REFRESH") || rt.Contains("CURRENT");
+            bool lReroll = lt.Contains("REROLL") || lt.Contains("NEWTEAM");
+            bool rReroll = rt.Contains("REROLL") || rt.Contains("NEWTEAM");
+
+            if (lRefresh && !rRefresh) return false;   // refresh on the left
+            if (rRefresh && !lRefresh) return true;    // refresh on the right
+            if (lReroll && !rReroll) return true;      // reroll on the left -> refresh right
+            if (rReroll && !lReroll) return false;
+            return true;                               // old layout default
+        }
+        catch { return true; }
+    }
+
+    private static string Flatten(string s) =>
+        new string((s ?? "").ToUpperInvariant().Where(char.IsLetter).ToArray());
+
+    /// <summary>
+    /// Finds the odds button by OCR-ing its "ODDS" label near the roll/refresh buttons.
+    /// Used when the saved point is missing or stale because the game moved the button.
+    /// </summary>
+    private async Task<(int x, int y, bool found)> TryLocateOddsButtonAsync(IntPtr hwnd, CancellationToken token)
+    {
+        try
+        {
+            if (!OcrService.Available) return (0, 0, false);
+            using var bmp = WindowCapture.Capture(hwnd, _config.CaptureMethod);
+            if (bmp == null) return (0, 0, false);
+
+            // search around the roll/refresh buttons first; fall back to the left half
+            Rectangle search;
+            if (_config.RollX > 0 || _config.RollY > 0)
+            {
+                int x0 = Math.Max(0, _config.RollX - 520);
+                int y0 = Math.Max(0, _config.RollY - 420);
+                int x1 = Math.Min(bmp.Width, _config.RollX + 520);
+                int y1 = Math.Min(bmp.Height, _config.RollY + 420);
+                search = new Rectangle(x0, y0, Math.Max(60, x1 - x0), Math.Max(60, y1 - y0));
+            }
+            else
+            {
+                search = new Rectangle(0, 0, Math.Max(60, (int)(bmp.Width * 0.6)), bmp.Height);
+            }
+
+            using var crop = WindowCapture.Crop(bmp, search);
+            var words = await OcrService.RecognizeWordsAsync(crop);
+            OcrService.WordInfo? best = null;
+            foreach (var w in words)
+            {
+                var tok = Flatten(w.Text);
+                if (tok.Length is >= 4 and <= 6 && Levenshtein(tok, "ODDS") <= 1)
+                    if (best == null || w.Rect.Width > best.Rect.Width) best = w;
+            }
+            if (best == null) return (0, 0, false);
+            return (search.X + best.Rect.X + best.Rect.Width / 2,
+                    search.Y + best.Rect.Y + best.Rect.Height / 2, true);
+        }
+        catch { return (0, 0, false); }
+    }
+
+    private void RememberOddsButton(int x, int y, string why)
+    {
+        _config.OddsBtnX = x; _config.OddsBtnY = y;
+        AppendLog($"Odds button {why}: {x},{y}");
+        try { _config.Save(); } catch { }
     }
 
     private async Task<bool> TeamCompleteReachedAsync(IntPtr hwnd)
@@ -1356,7 +1623,7 @@ public partial class MainWindow : Window
                     if (r.X > cell.Width * 0.62) continue;      // only the top-left corner
                     if (r.Y > cell.Height * 0.45) continue;
                     if (r.Height < 6) continue;
-                    if (!TryGetNumber(wr.Text, out int v) || v <= 0 || v >= 200) continue;
+                    if (!TryGetNumber(wr.Text, out int v) || !PlausibleOvr(v)) continue;
                     if (best == Rectangle.Empty || r.Height > best.Height) { best = r; value = v; }
                 }
                 if (best != Rectangle.Empty) return (value, best);
@@ -1394,10 +1661,51 @@ public partial class MainWindow : Window
                         if (r.X > cr.Width * 0.70) continue;
                         if (r.Y > cr.Height * 0.60) continue;
                         if (r.Height < 6) continue;
-                        if (!TryGetNumber(wr.Text, out int v) || v <= 0 || v >= 200) continue;
+                        if (!TryGetNumber(wr.Text, out int v) || !PlausibleOvr(v)) continue;
                         if (best == Rectangle.Empty || r.Height > best.Height) { best = r; value = v; }
                     }
                     if (best != Rectangle.Empty) return (value, best);
+                }
+            }
+            catch { }
+        }
+
+        // Light cards (SILVER frame) hide the cream digits from Windows OCR at normal
+        // scale. Threshold the top-left corner to black-on-white and blow it up: this
+        // is the one variant that reads e.g. 77 on the silver card. A plausible 2-3
+        // digit number is required, so a split single digit can't win.
+        foreach (var (fx, fy, fw, fh) in new[] { (0f, 0f, 0.45f, 0.30f), (0f, 0f, 0.55f, 0.33f) })
+        {
+            try
+            {
+                var cr = new Rectangle((int)(cell.Width * fx), (int)(cell.Height * fy),
+                                       (int)(cell.Width * fw), (int)(cell.Height * fh));
+                cr = Rectangle.Intersect(cr, new Rectangle(0, 0, cell.Width, cell.Height));
+                if (cr.Width < 20 || cr.Height < 15) continue;
+                using var crop = WindowCapture.Crop(cell, cr);
+
+                foreach (int threshold in new[] { 190, 210, 170 })
+                {
+                    using var binary = BinarizeBrightText(crop, threshold);
+                    foreach (float scale in new[] { 6f, 10f })
+                    {
+                        using var big = ScaleBitmap(binary, scale);
+                        var words = await OcrService.RecognizeWordsAsync(big, false);
+                        Rectangle best = Rectangle.Empty;
+                        int value = 0;
+                        foreach (var wr in words)
+                        {
+                            var r = new Rectangle((int)(wr.Rect.X / scale), (int)(wr.Rect.Y / scale),
+                                                  Math.Max(1, (int)(wr.Rect.Width / scale)),
+                                                  Math.Max(1, (int)(wr.Rect.Height / scale)));
+                            if (r.X > cr.Width * 0.70) continue;
+                            if (r.Y > cr.Height * 0.60) continue;
+                            if (r.Height < 6) continue;
+                            if (!TryGetNumber(wr.Text, out int v) || !PlausibleOvr(v)) continue;
+                            if (best == Rectangle.Empty || r.Height > best.Height) { best = r; value = v; }
+                        }
+                        if (best != Rectangle.Empty) return (value, best);
+                    }
                 }
             }
             catch { }
@@ -1441,7 +1749,7 @@ public partial class MainWindow : Window
         {
             if (w.Rect.Y > img.Height * 0.45) continue;
             if (w.Rect.X > img.Width * 0.92) continue;
-            if (TryGetNumber(w.Text, out int v) && v > 0 && v < 200) return v;
+            if (TryGetNumber(w.Text, out int v) && PlausibleOvr(v)) return v;
         }
         return 0;
     }
@@ -1462,7 +1770,7 @@ public partial class MainWindow : Window
                     if (r.X > cell.Width * 0.62) continue;      // only the top-left corner
                     if (r.Y > cell.Height * 0.45) continue;
                     if (r.Height < 6) continue;
-                    if (!TryGetNumber(wr.Text, out int v) || v <= 0 || v >= 200) continue;
+                    if (!TryGetNumber(wr.Text, out int v) || !PlausibleOvr(v)) continue;
                     // the OVR is the big number - keep the tallest one
                     if (best == Rectangle.Empty || r.Height > best.Height) best = r;
                 }
@@ -1499,7 +1807,7 @@ public partial class MainWindow : Window
 
             foreach (var w in words)
             {
-                if (!TryGetNumber(w.Text, out int v) || v <= 0 || v >= 200) continue;
+                if (!TryGetNumber(w.Text, out int v) || !PlausibleOvr(v)) continue;
                 // undo the padding and the 2x scale to get region coordinates
                 int x = (w.Rect.X - 20) / 2;
                 int y = (w.Rect.Y - 20) / 2;
@@ -1580,7 +1888,7 @@ public partial class MainWindow : Window
                     {
                         if (w.Rect.Y > v.Height * 0.34) continue;
                         if (w.Rect.X > v.Width * 0.55) continue;
-                        if (TryGetNumber(w.Text, out int ovr) && ovr > 0 && ovr < 200) return ovr;
+                        if (TryGetNumber(w.Text, out int ovr) && PlausibleOvr(ovr)) return ovr;
                     }
                 }
                 catch { }
@@ -1596,6 +1904,9 @@ public partial class MainWindow : Window
         var b = new Bitmap((int)(src.Width * factor), (int)(src.Height * factor), PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(b);
         g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+        // half-pixel offset: without this Windows OCR misses small bold digits on some
+        // cards (the grey SILVER frame is the worst case)
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
         g.DrawImage(src, 0, 0, b.Width, b.Height);
         return b;
     }
@@ -1631,6 +1942,33 @@ public partial class MainWindow : Window
             }
         return b;
     }
+
+    /// <summary>
+    /// Bright (cream/white) text -> BLACK on WHITE. Light card frames (SILVER) leave the
+    /// cream OVR digits with too little contrast for Windows OCR, but a hard threshold
+    /// separates them cleanly. Unlike <see cref="BinaryBitmap"/> this does not need the
+    /// dark card body in the crop, so it stays readable when the crop is just the corner.
+    /// </summary>
+    private static Bitmap BinarizeBrightText(Bitmap src, int threshold)
+    {
+        var b = new Bitmap(src.Width, src.Height, PixelFormat.Format24bppRgb);
+        for (int y = 0; y < src.Height; y++)
+            for (int x = 0; x < src.Width; x++)
+            {
+                var c = src.GetPixel(x, y);
+                int l = (c.R * 30 + c.G * 59 + c.B * 11) / 100;
+                byte v = (byte)(l >= threshold ? 0 : 255);
+                b.SetPixel(x, y, Color.FromArgb(v, v, v));
+            }
+        return b;
+    }
+
+    /// <summary>
+    /// A real card OVR is 2-3 digits (Bronze 70 ... Rivalry Captain 116, +2 shiny). A
+    /// single digit is a split/misread OCR word and must never be accepted as the OVR.
+    /// </summary>
+    private static bool PlausibleOvr(int v) => v >= 40 && v <= 140;
+
     private static Bitmap InvertBitmap(Bitmap src)
     {
         var b = new Bitmap(src.Width, src.Height, PixelFormat.Format24bppRgb);
@@ -1761,8 +2099,8 @@ public partial class MainWindow : Window
         _config.Strategy = StrategyCombo.SelectedIndex >= 0 ? StrategyCombo.SelectedIndex : 0;
         _config.CaptureMethod = CaptureMethodCombo.SelectedIndex >= 0 ? CaptureMethodCombo.SelectedIndex : 0;
         _config.GroupRivalry = GroupRivalryCheck.IsChecked == true;
-        _config.CardCount = CardCountCombo.SelectedIndex >= 0 ? CardCountCombo.SelectedIndex + 1 : 1;
-        _config.CardLayout = ComboContent(CardLayoutCombo, "2 x 2 grid");
+        _config.CardCount = CardCountCombo.SelectedIndex >= 0 ? CardCountCombo.SelectedIndex + 1 : 4;
+        _config.CardLayout = ComboContent(CardLayoutCombo, "Stacked (vertical)");
 
         StartBtn.IsEnabled = false;
         StopBtn.IsEnabled = true;

@@ -86,6 +86,7 @@
                                     <Button Content="Pick odds scroll pos" Click="PickOddsTeamTab_Click" Margin="5,0"/>
                                 </StackPanel>
                                 <TextBlock Text="The odds region should cover the refresh-odds list in the THIS TEAM column." FontSize="11" Foreground="Gray" Margin="0,2,0,0"/>
+                                <TextBlock Text="Game UI update: re-pick the Odds Button and the Odds Region once. If the button moves again it is found by its label." FontSize="11" Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,0"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,2">
                                     <TextBlock Text="Blocked Region:" Width="140"/>
                                     <TextBox x:Name="BlockedRegionText" Width="160" IsReadOnly="True"/>

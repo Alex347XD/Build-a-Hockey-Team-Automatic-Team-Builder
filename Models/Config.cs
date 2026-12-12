@@ -44,8 +44,11 @@ public class AppConfig
     public int CardW { get; set; }
     public int CardH { get; set; }
     // how many cards are revealed in the card region
-    public int CardCount { get; set; } = 1;
-    public string CardLayout { get; set; } = "2 x 2 grid";
+    public int CardCount { get; set; } = 4;
+    // the game's reveal is a vertical stack of 4 cards (it used to be a 2 x 2 grid)
+    public string CardLayout { get; set; } = "Stacked (vertical)";
+    // schema marker: < 2 means the config predates the vertical-card game update
+    public int LayoutVersion { get; set; }
     // Roll type buttons
 
 

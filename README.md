@@ -15,12 +15,13 @@ https://github.com/user-attachments/assets/462a10ff-9dde-4f6b-8276-33616d1bdec2
 | **Window picker** | Lists all visible top-level windows; pick the Roblox one. |
 | **Capture** | Screen-grab or `PrintWindow`; *Auto* grabs both and keeps the one with real picture content (works in windowed, borderless and exclusive fullscreen). |
 | **Point picking** | Click/drag on a captured preview to set the ROLL button, REFRESH button, ODDS button, ODDS close X, card region and odds region. There is no separate dismiss point — **reroll/refresh dismisses** a card. |
+| **New game layout** | The four cards are now **stacked top to bottom** (one column), not a 2×2 grid: `Stacked (vertical)` is the default and saved old layouts are migrated once. The picked **Odds Region** is read directly (no assumed panel position), and a stale **Odds Button** point is detected (the panel must actually open) and re-found by its **ODDS** label. |
 | **Tier detection** | **OVR only.** The rarity comes solely from the card's **OVR number read by OCR**, mapped to your tier ranges. |
 | **Shiny** | Shiny adds **+2 OVR**, detected by a rainbow border (scanned across the whole frame, not just one spot) excluding Prismatic; `o = rawOvr − 2`, then ranges on **base OVR**. **Prismatic-and-above can't be shiny.** |
 | **Prismatic vs shiny-Franchise** | Prismatic = white inside + rainbow border + OVR 105-107, never shiny. Franchise = dark-purple strip on black. Prismatic check only runs when in Prismatic range. |
 | **Blocked cards** | Detects the black diagonal **POSITION FILLED / ALREADY ON TEAM** ribbon (`blockedRibbon`) and skips those cards. Ribbon cards are still eligible for the Prismatic/shiny checks (a ribbon doesn't change rarity); it's not used as a rarity signal. |
 | **Target selection** | Only claims cards inside your **Min..Max** rarity range; picks the **highest rarity**, and for equal rarity the **higher OVR**. Optional **Min OVR**; **AcceptAnyTierByOvr** also takes any rarity at/above Min OVR; **OVR-only** ignores rarity for selection (rarity still drives Refresh). One pick per team, then reroll. |
-| **Odds-aware rolling** | Reads the game's odds panel, **THIS TEAM / REFRESH (right) column only**, line by line; odds read once per team. Smart mode Refreshes if an eligible tier is available, else Rerolls. |
+| **Odds-aware rolling** | Reads the game's odds panel — the picked **Odds Region** (THIS TEAM / REFRESH list) when set, otherwise the old centred panel with the refresh column auto-detected — line by line; odds read once per team. Smart mode Refreshes if an eligible tier is available, else Rerolls. |
 | **Don't waste refreshes** | **Odds + roster sheet + current claimed:** if every eligible-rarity player in the current team + year is already claimed, it **Rerolls instead of Refresh**. |
 | **Team roster sheet** | Per-team roster + rarity from a Google Sheet, **embedded in the exe**. `2026 Olympics Team [Country] 2026` ("Team USA 2026" → United States). |
 | **Refresh cap** | After N refreshes without an eligible hit it rerolls for a new team. On the cap-triggered cycle nothing is claimed unless a card is eligible. |
@@ -76,9 +77,9 @@ Output: `bin\Release\net9.0-windows10.0.19041.0\win-x64\publish\HockeyRoller.exe
 3. **Tab 1 – Setup**
    * **Capture Preview** — a screenshot of the game appears.
    * Pick **Roll/Reroll Button** (same button), **Refresh Button**, **Odds Button** and **Odds Close point**.
-   * Pick the **Card Region** — drag over the block where the 2×2 cards appear.
+   * Pick the **Card Region** — drag over the block where the cards appear (**4 cards, stacked top to bottom** since the game UI update).
    * Pick the **Odds Region** over the rarity list, and **Odds scroll pos** (the THIS TEAM tab / scroll position).
-   * Set **Cards in region = 4**, **Layout = 2 x 2 grid**.
+   * Set **Cards in region = 4**, **Layout = Stacked (vertical)** (the default; old configs are migrated automatically).
    * **No reference pixel, no rarity colours, no reference images.**
 4. **Tab 2 – Rarities** – choose **Min** and **Max** rarity (tiers are pre-configured), plus Min OVR / OVR-only / accept-any-by-OVR.
 5. **Tab 3 – Run** – press **Start Rolling**.
@@ -118,6 +119,7 @@ matching, no reference images, no frame colour, no `tiercolours.txt`. **Applied 
 * **Franchise** = dark-purple strip on black (not white inside).
 * **Rivalry 112** needs a **vs symbol bottom right**; 112 without it is Generational. **Rivalry Captain = every 116.**
 * **No card at OVR 100; 116 is the highest.**
+* **Light frames (SILVER).** Cream OVR digits on the light silver frame can be invisible to Windows OCR at normal scale. A thresholded, 6–10× upscaled corner crop reads them (verified on a saved silver card: 77). Reading also requires a **plausible 2–3 digit OVR (40–140)**, so a split single digit like `7` can never be taken as the OVR.
 * `blockedRibbon` is separate (not a rarity signal).
 
 ---
